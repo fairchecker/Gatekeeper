@@ -6,13 +6,18 @@ using Yarp.ReverseProxy.Forwarder;
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders().AddJsonConsole();
 var allowed = (builder.Configuration["Origins"] ?? "http://localhost:9000").Split(',');
-var routes = new Routes(allowed);
-builder.Services.AddSingleton(routes);
+await using var db = builder.Configuration["Database"] is string connection
+    ? Npgsql.NpgsqlDataSource.Create(connection) : null;
+builder.Services.AddSingleton(sp => new Routes(allowed, db, sp.GetRequiredService<ILogger<Routes>>()));
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Routes>());
 builder.Services.AddHttpForwarder();
 builder.Services.AddSingleton<Proxy>();
 builder.Services.AddHostedService<Probes>();
 var app = builder.Build();
 
+var routes = app.Services.GetRequiredService<Routes>();
+var metrics = new Telemetry();
+app.Use(metrics.Measure);
 var credentials = new Credentials(builder.Configuration);
 using var redis = builder.Configuration["Redis"] is string address
     ? await ConnectionMultiplexer.ConnectAsync(address + ",abortConnect=false,asyncTimeout=1000") : null;
@@ -55,6 +60,13 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
+app.MapGet("/_admin/routes", () =>
+{
+    var snapshot = routes.Current;
+    return new Change(snapshot.Version, snapshot.Pools.Select(p => p.Rule).ToArray());
+});
+app.MapPut("/_admin/routes", (Change change, CancellationToken token) => routes.Publish(change, token));
+app.MapGet("/_admin/metrics", () => Results.Text(metrics.Export(), "text/plain; version=0.0.4"));
 app.MapGet("/_live", () => Results.Ok());
 app.Map("/{**path}", async (HttpContext ctx, Proxy proxy) =>
 {
@@ -65,7 +77,4 @@ app.Map("/{**path}", async (HttpContext ctx, Proxy proxy) =>
 });
 app.Run();
 
-public sealed class Routes(string[] allowed)
-{
-    public volatile Snapshot Current = new(0, [new("/api", allowed)], allowed);
-}
+
