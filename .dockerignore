@@ -3,3 +3,5 @@
 !Gateway/*.cs
 !Gateway/*.csproj
 !Gateway/appsettings.json
+Gateway/obj/
+Gateway/bin/
