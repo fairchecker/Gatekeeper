@@ -12,3 +12,11 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - run: dotnet test -c Release
+      - run: dotnet build Bench -c Release
+      - run: docker compose build edge
+      - run: RATE=1 BURST=8 docker compose up -d
+      - run: python3 smoke.py
+      - if: failure()
+        run: docker compose logs --tail=40
+      - if: always()
+        run: docker compose down -v

@@ -1,0 +1,55 @@
+x-node: &node
+  image: gatekeeper:local
+  environment:
+    ClientKey: ${CLIENT_KEY:-demo-client-key-12345}
+    AdminKey: ${ADMIN_KEY:-demo-operator-key-12345}
+    Origins: http://blue,http://green
+    Redis: redis:6379
+    Database: Host=db;Database=gateway;Username=gateway;Password=demo
+    Rate: ${RATE:-50}
+    Burst: ${BURST:-100}
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    blue:
+      condition: service_started
+    green:
+      condition: service_started
+services:
+  edge:
+    <<: *node
+    build: .
+    ports: ["127.0.0.1:8080:8080"]
+  peer:
+    <<: *node
+    pull_policy: never
+    ports: ["127.0.0.1:8081:8080"]
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: gateway
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: demo
+    volumes: ["state:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "gateway"]
+      interval: 2s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 20
+  blue:
+    image: nginx:alpine
+    hostname: blue
+    volumes: ["./demo.conf:/etc/nginx/conf.d/default.conf:ro"]
+  green:
+    image: nginx:alpine
+    hostname: green
+    volumes: ["./demo.conf:/etc/nginx/conf.d/default.conf:ro"]
+volumes:
+  state:
