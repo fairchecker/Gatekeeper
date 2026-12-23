@@ -19,8 +19,7 @@ var routes = app.Services.GetRequiredService<Routes>();
 var metrics = new Telemetry();
 app.Use(metrics.Measure);
 var credentials = new Credentials(builder.Configuration);
-using var redis = builder.Configuration["Redis"] is string address
-    ? await ConnectionMultiplexer.ConnectAsync(address + ",abortConnect=false,asyncTimeout=1000") : null;
+using var redis = builder.Configuration["Redis"] is string address ? await Connect(address) : null;
 var burst = builder.Configuration.GetValue("Burst", 100);
 var rate = builder.Configuration.GetValue("Rate", 50);
 if (rate is < 1 or > 100000 || burst is < 1 or > 100000) throw new ArgumentException("Invalid quota");
@@ -77,4 +76,11 @@ app.Map("/{**path}", async (HttpContext ctx, Proxy proxy) =>
 });
 app.Run();
 
-
+static Task<ConnectionMultiplexer> Connect(string address)
+{
+    var options = ConfigurationOptions.Parse(address);
+    options.AbortOnConnectFail = false;
+    options.AsyncTimeout = 1000;
+    options.BacklogPolicy = BacklogPolicy.FailFast;
+    return ConnectionMultiplexer.ConnectAsync(options);
+}

@@ -11,7 +11,7 @@ ADMIN = "demo-operator-key-12345"
 ROUTES = "/_admin/routes"
 
 
-def call(port=8080, path="/api/items?q=1", key=CLIENT, data=None, expected=200):
+def call(port=18080, path="/api/items?q=1", key=CLIENT, data=None, expected=200):
     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}",
                                  headers={"Authorization": "Bearer " + key})
     if data is not None:
@@ -43,13 +43,13 @@ def compose(*args):
     subprocess.run(["docker", "compose", *args], check=True)
 
 
-for node in [8080, 8081]:
+for node in [18080, 18081]:
     eventually(lambda: call(node, "/_live") == "")
 call(key="invalid", expected=401)
 call(path=ROUTES, expected=403)
 call(key=ADMIN, expected=403)
-snapshot = json.loads(call(8080, ROUTES, ADMIN))
-eventually(lambda: json.loads(call(8081, ROUTES, ADMIN)) == snapshot)
+snapshot = json.loads(call(18080, ROUTES, ADMIN))
+eventually(lambda: json.loads(call(18081, ROUTES, ADMIN)) == snapshot)
 snapshot["rules"] = [{"prefix": "/api", "policy": "least-active",
                       "origins": ["http://blue", "http://green"]}]
 with concurrent.futures.ThreadPoolExecutor(2) as executor:
@@ -59,17 +59,21 @@ with concurrent.futures.ThreadPoolExecutor(2) as executor:
         except AssertionError as error:
             assert error.args[0][1] == 409
             return None
-    results = list(executor.map(publish, [8080, 8081]))
+    results = list(executor.map(publish, [18080, 18081]))
     assert results.count(None) == 1
-for node in [8080, 8081]:
+for node in [18080, 18081]:
     eventually(lambda: json.loads(call(node, ROUTES, ADMIN))["version"] == snapshot["version"] + 1)
 print("roles and competing route updates passed")
 assert {call(), call()} == {"blue GET /api/items?q=1", "green GET /api/items?q=1"}
 call(path="/apix", expected=404)
-for _ in range(5):
-    call(8081)
+# Both peers start on blue. A bodyless GET can retry on green.
+assert call(18081, "/api/drop") == "green"
+# Edge is back on blue. PUT must never be replayed.
+call(path="/api/drop", data={"item": 1}, expected=502)
+for _ in range(3):
+    call(18081)
 call(expected=429)
-assert "gatekeeper_limited_total" in call(8080, "/_admin/metrics", ADMIN)
+assert "gatekeeper_limited_total" in call(18080, "/_admin/metrics", ADMIN)
 print("routing, header stripping and shared quota passed")
 try:
     compose("stop", "blue")
